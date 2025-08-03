@@ -1,0 +1,36 @@
+while (!should_exit())
+    {
+        // Check for new data on the subscribed topic
+        // Extract roll, pitch, and yaw from quaternion
+if (orb_copy(ORB_ID(vehicle_attitude), _attitude_sub, &attitude) == PX4_OK) {
+    // Convert quaternion to Euler angles
+    matrix::Quatf q(attitude.q); // attitude.q is the quaternion
+    matrix::Eulerf euler(q);
+
+    float roll = euler.theta();   // Roll in radians
+    float pitch = euler.phi(); // Pitch in radians
+    float yaw = euler.psi();   // Yaw in radians (optional)
+
+    // Process roll and pitch
+    matrix::Eulerf processed_euler(
+	-0.5f*roll,
+	-.5f*pitch,
+	yaw
+    );
+    matrix::Quatf processed_Quat(processed_euler);
+
+
+    // Publish the setpoint
+    if (_setpoint_pub == nullptr) {
+        _setpoint_pub = orb_advertise(ORB_ID(vehicle_attitude_setpoint), &processed_Quat);
+    } else {
+        orb_publish(ORB_ID(vehicle_attitude_setpoint), _setpoint_pub, &processed_Quat);
+    }
+
+//     PX4_INFO("Setpoints published: Roll: %.2f, Pitch: %.2f", -0.5*roll, -0.5*pitch);
+}
+
+
+        // Sleep for 10ms (100 Hz)
+        px4_usleep(10000);
+    }

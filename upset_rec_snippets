@@ -1,0 +1,103 @@
+#include <Eigen/Dense>
+#include <cmath>
+#include <algorithm>
+
+// Function to compute n_des from a_des_0
+Eigen::Vector3d computeThrustDirection(
+    const Eigen::Vector3d& a_des_0,  // Raw desired acceleration
+    double theta1                   // Angle theta1
+) {
+    // Step 1: Extract components of a_des_0
+    double a_x = a_des_0.x();
+    double a_y = a_des_0.y();
+    double a_z = a_des_0.z();
+
+    // Step 2: Compute epsilon (scaling factor)
+    double epsilon = std::max(std::sqrt(a_x * a_x + a_y * a_y) / (a_z * std::tan(theta1)), 1.0);
+
+    // Step 3: Scale a_des using epsilon
+    Eigen::Vector3d a_des(a_x / epsilon, a_y / epsilon, a_z);
+
+    // Step 4: Normalize a_des to compute n_des
+    Eigen::Vector3d n_des = a_des.normalized();
+
+    return n_des;  // Return the thrust direction
+}
+
+
+// Function to compute T_des_0
+double computeThrustCommand(
+    const Eigen::Vector3d& g,        // Gravity vector
+    const Eigen::Vector3d& n_des,   // Desired thrust direction
+    double a_z_des,                 // Z-component of a_des
+    double mass,                    // Mass of the drone
+    double theta_1,                 // Lower angle threshold
+    double theta_2                  // Upper angle threshold
+) {
+    // Step 1: Compute the angle theta
+    double theta = std::acos((-g.dot(n_des)) / g.norm());
+
+    // Step 2: Compute beta
+    double beta = (theta_2 - std::min(std::max(theta, theta_1), theta_2)) / (theta_2 - theta_1);
+
+    // Step 3: Compute T_des
+    double T_des = -beta * mass * a_z_des / std::cos(std::min(theta, theta_1));
+
+    // Check for singularities or invalid values
+    if (std::isnan(T_des) || theta >= M_PI / 2) {
+        std::cerr << "Warning: Invalid thrust command due to large theta or singularity!" << std::endl;
+        T_des = 0; // Set to 0 or handle appropriately
+    }
+
+    return T_des;
+}
+
+// Function to compute attitude control
+Eigen::Vector3d computeAttitudeControl(
+    const Eigen::Vector3d& n_des,  // Desired thrust direction
+    const Eigen::Vector3d& n,      // Current thrust direction
+    const Eigen::Matrix3d& R,      // Rotation matrix from world to body frame
+    const Eigen::Vector3d& omega_B, // Current angular velocity in body frame
+    double kp_att,                 // Proportional gain for attitude control
+    double kp_rate                 // Proportional gain for rate control
+) {
+    // Step 1: Compute angle rho
+    double rho = std::acos(n_des.dot(n));
+    
+    // Step 2: Compute rotation vector n_c
+    Eigen::Vector3d n_c;
+    double sin_rho = std::sin(rho);
+    if (std::abs(sin_rho) < 1e-6) { // Handle near-singularity
+        std::cerr << "Singularity detected! Setting n_c to arbitrary perpendicular vector." << std::endl;
+        n_c = Eigen::Vector3d::UnitX(); // Example arbitrary vector
+    } else {
+        n_c = (n.cross(n_des)) / sin_rho;
+    }
+
+    // Step 3: Compute reference angular rate
+    Eigen::Vector3d omega_des_B = kp_att * rho * (R.transpose() * n_c);
+
+    // Step 4: Compute angular acceleration reference
+    Eigen::Vector3d alpha_des_B = kp_rate * (omega_des_B - omega_B) + omega_des_B;
+
+    return alpha_des_B;
+}
+
+// Function to compute desired control moments and thrust
+Eigen::VectorXd computeControlAllocation(
+    const Eigen::Matrix3d& I_v_B,       // Inertia matrix in body frame
+    const Eigen::Vector3d& alpha_des_B, // Desired angular acceleration in body frame
+    const Eigen::Vector3d& omega_B,     // Current angular velocity in body frame
+    double T_des                        // Desired total thrust
+) {
+    // Step 1: Compute control moments (m_c_des_B)
+    Eigen::Vector3d m_c_des_B = I_v_B * alpha_des_B + omega_B.cross(I_v_B * omega_B);
+
+    // Step 2: Combine moments and thrust into mu_des
+    Eigen::VectorXd mu_des(4); // 3 for moments, 1 for thrust
+    mu_des.head<3>() = m_c_des_B;
+    mu_des(3) = T_des;
+
+    return mu_des;
+}
+
